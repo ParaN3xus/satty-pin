@@ -1,3 +1,31 @@
+# satty-pin
+
+A Rust/GTK4 image-pin application based on [Satty v0.23.0](https://github.com/Satty-org/Satty/releases/tag/v0.23.0).
+Upstream annotation tools, selection, text input, undo/redo, and native-resolution export are retained.
+Pin mode targets niri; it does not claim compositor-independent always-on-top support.
+
+## Development
+
+```sh
+cargo build --release
+./target/release/satty-pin --pin --from-clipboard
+cargo test --all-features --all-targets
+cargo fmt --check
+cargo clippy --all-features --all-targets -- -D warnings
+```
+
+Pin mode provides a frameless image window and a separate annotation toolbar.
+Space switches between viewing and annotation, except while entering text.
+In viewing mode, drag moves the window, double-click closes it, scroll or pinch resizes it,
+and Ctrl+scroll adjusts window opacity. Ctrl+C copies the annotated image; Ctrl+S saves it.
+Window zoom and toolbar positioning use niri IPC. Pins float above tiled windows, not above fullscreen applications.
+Pin mode disables upstream canvas pan, zoom, and crop controls; scrolling and pinching always resize the window, including while annotating. Touchpad pixel scrolling uses a lower sensitivity than wheel steps. With the pointer tool, dragging empty background moves the pin. New strokes use screen-space sizes converted into image coordinates at creation; existing strokes scale with the image. Output-dimension labels are omitted from the pin toolbar.
+Each pin runs in a separate process. The fork remains licensed under MPL-2.0; see `LICENSE`.
+
+The original upstream documentation follows.
+
+---
+
 # <img src="assets/satty.svg" height="42"> Satty: Modern Screenshot Annotation.
 
 <a href="https://github.com/Satty-org/Satty/wiki/Gallery" title="See the Gallery for more"><img src="assets/usage.png" alt="Satty usage demo" width="600"></a>

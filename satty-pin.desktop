@@ -1,0 +1,14 @@
+[Desktop Entry]
+Name=Satty Pin
+GenericName=Modern Screenshot Annotation.
+TryExec=satty-pin
+Exec=satty-pin --pin -f %f
+Terminal=false
+NoDisplay=true
+Type=Application
+Keywords=wayland;snapshot;annotation;editing;
+Icon=satty-pin
+Categories=Utility;Graphics;
+StartupNotify=true
+MimeType=image/png;image/jpeg;
+StartupWMClass=org.aurora.Pin

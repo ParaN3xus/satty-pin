@@ -4,7 +4,7 @@
 
 Modern Screenshot Annotation.
 
-**Usage:** `satty [OPTIONS]`
+**Usage:** `satty-pin [OPTIONS]`
 
 ## Options
 
@@ -15,7 +15,7 @@ Modern Screenshot Annotation.
 :   Show license. (Exclusive option)
 
 `-c`, `--config <CONFIG>`
-:   Path to the config file, if specified, this will be an exclusive config. Otherwise, config will be stacked from system and user config using XDG_CONFIG_DIRS/satty/config.toml and XDG_CONFIG_HOME/satty/config.toml
+:   Path to the config file, if specified, this will be an exclusive config. Otherwise, config will be stacked from system and user config using XDG_CONFIG_DIRS/satty-pin/config.toml and XDG_CONFIG_HOME/satty-pin/config.toml
 
 `-f`, `--filename <FILENAME>`
 :   Path to input image or `-` to read from stdin. Required unless --from_clipboard is provided
@@ -40,6 +40,9 @@ Modern Screenshot Annotation.
 
 `--floating-hack`
 :   Try to enforce floating (0.20.1). Mileage may vary depending on compositor
+
+`--pin`
+:   Enable frameless image pins with an external toolbar and niri window controls
 
 `-o`, `--output-filename <OUTPUT_FILENAME>`
 :   Filename to use for saving action or `-` to print to stdout. Omit to disable saving to file. Might contain format specifiers: <https://docs.rs/chrono/latest/chrono/format/strftime/index.html>. Since 0.20.0, can contain tilde (~) for home dir

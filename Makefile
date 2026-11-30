@@ -14,9 +14,9 @@ ELVDIR:=$(PREFIX)/share/elvish/lib
 NUDIR:=$(PREFIX)/share/nushell/completions
 FIGDIR:=$(PREFIX)/share/fig/autocomplete
 
-build: target/debug/satty
+build: target/debug/satty-pin
 
-build-release: target/release/satty
+build-release: target/release/satty-pin
 
 force-build:
 	cargo build --features ci-release
@@ -24,27 +24,27 @@ force-build:
 force-build-release:
 	cargo build --release --features ci-release
 
-target/debug/satty: $(SOURCEFILES) Cargo.lock Cargo.toml
+target/debug/satty-pin: $(SOURCEFILES) Cargo.lock Cargo.toml
 	cargo build --features ci-release
 
-target/release/satty: $(SOURCEFILES) Cargo.lock Cargo.toml
+target/release/satty-pin: $(SOURCEFILES) Cargo.lock Cargo.toml
 	cargo build --release --features ci-release
 
 clean:
 	cargo clean
 
-install: target/release/satty
-	install -s -Dm755 target/release/satty -t $(BINDIR)
-	install -Dm644 satty.desktop $(PREFIX)/share/applications/satty.desktop
-	install -Dm644 assets/satty.svg $(PREFIX)/share/icons/hicolor/scalable/apps/satty.svg
-	install -Dm644 LICENSE $(PREFIX)/share/licenses/satty/LICENSE
-	install -Dm644 completions/_satty $(ZSHDIR)/_satty
-	install -Dm644 completions/satty.bash $(BASHDIR)/satty
-	install -Dm644 completions/satty.fish $(FISHDIR)/satty.fish
-	install -Dm644 completions/satty.elv $(ELVDIR)/satty.elv
-	install -Dm644 completions/satty.nu $(NUDIR)/satty.nu
-	install -Dm644 completions/satty.ts $(FIGDIR)/satty.ts
-	install -Dm644 man/satty.1 -t ${PREFIX}/share/man/man1
+install: target/release/satty-pin
+	install -s -Dm755 target/release/satty-pin -t $(BINDIR)
+	install -Dm644 satty-pin.desktop $(PREFIX)/share/applications/satty-pin.desktop
+	install -Dm644 assets/satty.svg $(PREFIX)/share/icons/hicolor/scalable/apps/satty-pin.svg
+	install -Dm644 LICENSE $(PREFIX)/share/licenses/satty-pin/LICENSE
+	install -Dm644 completions/_satty-pin $(ZSHDIR)/_satty-pin
+	install -Dm644 completions/satty-pin.bash $(BASHDIR)/satty-pin
+	install -Dm644 completions/satty-pin.fish $(FISHDIR)/satty-pin.fish
+	install -Dm644 completions/satty-pin.elv $(ELVDIR)/satty-pin.elv
+	install -Dm644 completions/satty-pin.nu $(NUDIR)/satty-pin.nu
+	install -Dm644 completions/satty-pin.ts $(FIGDIR)/satty-pin.ts
+	install -Dm644 man/satty-pin.1 -t $(PREFIX)/share/man/man1
 
 uninstall:
 	rm ${BINDIR}/satty
