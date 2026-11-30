@@ -1387,7 +1387,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "satty"
+name = "satty-pin"
 version = "0.23.0"
 dependencies = [
  "anyhow",
@@ -1411,6 +1411,7 @@ dependencies = [
  "satty_cli",
  "serde",
  "serde_derive",
+ "serde_json",
  "tempfile",
  "thiserror",
  "tokio",

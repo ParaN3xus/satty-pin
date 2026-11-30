@@ -33,6 +33,7 @@ use xdg::BaseDirectories;
 pub static APP_BROKER: relm4::MessageBroker<AppInput> = relm4::MessageBroker::new();
 
 struct App {
+    pin: Option<crate::pin::PinShell>,
     image_dimensions: (i32, i32),
     sketch_board: Controller<SketchBoard>,
     tools_toolbar: Controller<ToolsToolbar>,
@@ -45,6 +46,9 @@ struct App {
 #[derive(Debug)]
 pub enum AppInput {
     Realized,
+    PinAction(ToolbarEvent),
+    PinBackground(bool),
+    PinPointer(f64, f64),
     SetToolbarsDisplay(bool),
     ToggleToolbarsDisplay,
     ToolSwitchShortcut(Tools),
@@ -253,9 +257,37 @@ impl Component for App {
                 self.sketch_board
                     .sender()
                     .emit(SketchBoardInput::ToolbarEvent(ToolbarEvent::FocusCanvas));
-                self.resize_window_initial(root, sender)
+                if self.pin.is_none() {
+                    self.resize_window_initial(root, sender)
+                }
+            }
+            AppInput::PinPointer(x, y) => {
+                self.sketch_board
+                    .sender()
+                    .emit(SketchBoardInput::new_mouse_event(
+                        crate::sketch_board::MouseEventType::PointerPos,
+                        0,
+                        0,
+                        gdk::ModifierType::empty(),
+                        Vec2D::new(x as f32, y as f32),
+                        false,
+                    ));
+            }
+            AppInput::PinBackground(background) => {
+                if let Some(pin) = &self.pin {
+                    pin.set_background(background);
+                }
+            }
+            AppInput::PinAction(action) => {
+                self.sketch_board
+                    .sender()
+                    .emit(SketchBoardInput::ToolbarEvent(action));
             }
             AppInput::SetToolbarsDisplay(visible) => {
+                if let Some(pin) = &self.pin {
+                    pin.set_editing(visible);
+                    return;
+                }
                 self.tools_toolbar
                     .sender()
                     .emit(ToolsToolbarInput::SetVisibility(visible));
@@ -264,6 +296,10 @@ impl Component for App {
                     .emit(StyleToolbarInput::SetVisibility(visible));
             }
             AppInput::ToggleToolbarsDisplay => {
+                if let Some(pin) = &self.pin {
+                    pin.toggle();
+                    return;
+                }
                 self.tools_toolbar
                     .sender()
                     .emit(ToolsToolbarInput::ToggleVisibility);
@@ -328,6 +364,9 @@ impl Component for App {
                     .emit(SketchBoardInput::ScaleFactorChanged);
             }
             AppInput::FullscreenChanged(fullscreen) => {
+                if self.pin.is_some() {
+                    return;
+                }
                 let tools = self.tools_toolbar.widget();
                 let style = self.style_toolbar.widget();
                 if fullscreen {
@@ -353,6 +392,9 @@ impl Component for App {
                     .emit(StyleToolbarInput::LineDimensionsChanged(delta));
             }
             AppInput::ToolEditingChanged(editing) => {
+                if let Some(pin) = &self.pin {
+                    pin.tool_editing(editing);
+                }
                 self.tools_toolbar
                     .sender()
                     .emit(ToolsToolbarInput::SetToolEditing(editing));
@@ -390,6 +432,9 @@ impl Component for App {
             SketchBoard::builder()
                 .launch(image)
                 .forward(sender.input_sender(), |t| match t {
+                    SketchBoardOutput::PinBackground(background) => {
+                        AppInput::PinBackground(background)
+                    }
                     SketchBoardOutput::ToggleToolbarsDisplay => AppInput::ToggleToolbarsDisplay,
                     SketchBoardOutput::ToolSwitchShortcut(tool) => {
                         AppInput::ToolSwitchShortcut(tool)
@@ -434,7 +479,8 @@ impl Component for App {
         let toast_overlay_clone = toast_overlay.clone();
 
         // Model
-        let model = App {
+        let mut model = App {
+            pin: None,
             sketch_board,
             tools_toolbar,
             style_toolbar,
@@ -454,6 +500,26 @@ impl Component for App {
             }));
 
         let widgets = view_output!();
+        if APP_CONFIG.read().pin() {
+            model.outer_box.remove(model.tools_toolbar.widget());
+            model.outer_box.remove(model.style_toolbar.widget());
+            model
+                .tools_toolbar
+                .sender()
+                .emit(ToolsToolbarInput::SetVisibility(true));
+            model
+                .style_toolbar
+                .sender()
+                .emit(StyleToolbarInput::SetVisibility(true));
+            model.pin = Some(crate::pin::PinShell::new(
+                &root,
+                &model.overlay,
+                model.tools_toolbar.widget(),
+                model.style_toolbar.widget(),
+                image_dimensions,
+                sender.input_sender().clone(),
+            ));
+        }
 
         let popover_click_controller = gtk::GestureClick::new();
         popover_click_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -464,7 +530,7 @@ impl Component for App {
         });
         root.add_controller(popover_click_controller);
 
-        if APP_CONFIG.read().focus_toggles_toolbars() {
+        if !APP_CONFIG.read().pin() && APP_CONFIG.read().focus_toggles_toolbars() {
             let motion_controller = gtk::EventControllerMotion::builder().build();
 
             let sender_clone = sender.clone();

@@ -4,7 +4,7 @@ use std::fmt::Display;
 use std::str::FromStr;
 
 #[derive(Parser, Debug)]
-#[command(author, version, about, long_about = None, name="satty")]
+#[command(author, version, about, long_about = None, name="satty-pin")]
 pub struct CommandLine {
     /// Show manpage. Pipe to `man -l -`. (Exclusive option)
     #[arg(long, exclusive = true)]
@@ -15,7 +15,7 @@ pub struct CommandLine {
     pub license: bool,
 
     /// Path to the config file, if specified, this will be an exclusive config.
-    /// Otherwise, config will be stacked from system and user config using XDG_CONFIG_DIRS/satty/config.toml and XDG_CONFIG_HOME/satty/config.toml.
+    /// Otherwise, config will be stacked from system and user config using XDG_CONFIG_DIRS/satty-pin/config.toml and XDG_CONFIG_HOME/satty-pin/config.toml.
     #[arg(short, long)]
     pub config: Option<String>,
 
@@ -55,6 +55,10 @@ pub struct CommandLine {
     /// Mileage may vary depending on compositor.
     #[arg(long)]
     pub floating_hack: bool,
+
+    /// Enable frameless image pins with an external toolbar and niri window controls.
+    #[arg(long)]
+    pub pin: bool,
 
     /// Filename to use for saving action or `-` to print to stdout. Omit to disable saving to file. Might contain format
     /// specifiers: <https://docs.rs/chrono/latest/chrono/format/strftime/index.html>.
@@ -367,5 +371,24 @@ impl std::fmt::Display for Tools {
             Image => "image",
         };
         f.write_str(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn pin_is_disabled_by_default() {
+        let args = CommandLine::try_parse_from(["satty", "--filename", "image.png"]).unwrap();
+        assert!(!args.pin);
+    }
+
+    #[test]
+    fn pin_flag_can_be_enabled() {
+        let args =
+            CommandLine::try_parse_from(["satty", "--pin", "--filename", "image.png"]).unwrap();
+        assert!(args.pin);
     }
 }

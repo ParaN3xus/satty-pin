@@ -25,6 +25,7 @@ mod keybindings;
 mod logging;
 mod math;
 mod notification;
+mod pin;
 mod sketch_board;
 mod style;
 mod tools;
@@ -111,7 +112,7 @@ fn main() -> Result<()> {
     Configuration::load();
     _ = CONFIG_READ.set(());
     if APP_CONFIG.read().man() {
-        print!(include_str!(concat!(env!("OUT_DIR"), "/satty.1")));
+        print!(include_str!(concat!(env!("OUT_DIR"), "/satty-pin.1")));
         exit(0);
     }
     if APP_CONFIG.read().license() {

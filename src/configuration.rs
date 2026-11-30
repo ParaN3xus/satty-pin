@@ -61,6 +61,7 @@ pub struct Configuration {
     fullscreen: Option<Fullscreen>,
     resize: Option<Resize>,
     floating_hack: bool,
+    pin: bool,
     early_exit: EarlyExit,
     initial_tool: Tools,
     copy_command: Option<String>,
@@ -459,6 +460,8 @@ impl Configuration {
             }
         }
 
+        self.pin = command_line.pin;
+
         // overwrite with all specified values from command line
         if let Some(v) = command_line.fullscreen {
             self.fullscreen = Some(v);
@@ -579,6 +582,28 @@ impl Configuration {
             self.actions_on_enter.insert(0, v.into());
         }
         // ---
+        if self.pin {
+            self.early_exit = EarlyExit::default();
+            self.no_window_decoration = true;
+            self.fullscreen = None;
+            self.floating_hack = false;
+            self.input_scale = None;
+            self.focus_toggles_toolbars = false;
+            self.app_id.get_or_insert_with(|| "org.aurora.Pin".into());
+            self.title.get_or_insert_with(|| "Pinned image".into());
+            if self.output_filename.is_none() {
+                let directory = std::env::var_os("HOME")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| std::path::PathBuf::from("."))
+                    .join("Pictures/Screenshots");
+                self.output_filename = Some(
+                    directory
+                        .join("Pinned-edit-%Y-%m-%d_%H-%M-%S.png")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
     }
 
     pub fn man(&self) -> bool {
@@ -615,6 +640,10 @@ impl Configuration {
 
     pub fn resize(&self) -> Option<Resize> {
         self.resize
+    }
+
+    pub fn pin(&self) -> bool {
+        self.pin
     }
 
     pub fn floating_hack(&self) -> bool {
@@ -852,6 +881,7 @@ impl Default for Configuration {
             fullscreen: None,
             resize: None,
             floating_hack: false,
+            pin: false,
             early_exit: EarlyExit::default(),
             initial_tool: Tools::Pointer,
             copy_command: None,
@@ -1174,6 +1204,51 @@ mod tests {
         let mut config = Configuration::default();
         config.merge_style(toml::from_str(toml).unwrap());
         config
+    }
+
+    #[test]
+    fn pin_mode_sets_window_defaults_without_changing_editor_defaults() {
+        let mut pin = Configuration::default();
+        pin.merge(
+            vec![],
+            CommandLine::try_parse_from(["satty-pin", "--pin", "-f", "image.png"]).unwrap(),
+        );
+        assert!(pin.pin());
+        assert!(pin.no_window_decoration());
+        assert_eq!(pin.app_id().map(String::as_str), Some("org.aurora.Pin"));
+        assert_eq!(pin.title().map(String::as_str), Some("Pinned image"));
+        assert!(pin.output_filename().unwrap().contains("Pinned-edit-"));
+        assert!(pin.input_scale().is_none());
+        assert!(!pin.early_exit_copy());
+        assert!(!pin.early_exit_save());
+
+        let mut editor = Configuration::default();
+        editor.merge(
+            vec![],
+            CommandLine::try_parse_from(["satty-pin", "-f", "image.png"]).unwrap(),
+        );
+        assert!(!editor.pin());
+        assert!(!editor.no_window_decoration());
+        assert!(editor.app_id().is_none());
+        assert!(editor.output_filename().is_none());
+    }
+
+    #[test]
+    fn pin_copy_and_save_do_not_inherit_early_exit() {
+        let args = CommandLine::try_parse_from([
+            "satty-pin",
+            "--pin",
+            "-f",
+            "image.png",
+            "--early-exit",
+            "all",
+        ])
+        .unwrap();
+        let mut config = Configuration::default();
+        config.merge(vec![], args);
+        assert!(!config.early_exit_copy());
+        assert!(!config.early_exit_save());
+        assert!(!config.early_exit_save_as());
     }
 
     #[test]

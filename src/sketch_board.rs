@@ -25,11 +25,13 @@ use crate::ime::pango_adapter::spans_from_pango_attrs;
 use crate::keybindings::{self, ActionTrigger, ShortcutCommand, ShortcutRegistry};
 use crate::logging::{LogLevel, LogSeverity, log, log_result_with_pixbuf, log_with_severity};
 use crate::math::{Vec2D, crop_rect_in_bounds};
-use crate::style::{Color, Size, SizePreset, Style, StyleField, StyleFields, StyleScope};
+use crate::style::{
+    Color, Size, SizePreset, Style, StyleField, StyleFields, StyleScope, size_is_length,
+};
 
 use crate::tools::{
-    ImagePlacement, PointerTool, RenderingMode, TextTool, Tool, ToolEvent, ToolUpdateResult, Tools,
-    ToolsManager,
+    Drawable, ImagePlacement, PointerTool, RenderingMode, TextTool, Tool, ToolEvent,
+    ToolUpdateResult, Tools, ToolsManager,
 };
 use crate::ui::toolbars::ToolbarEvent;
 use xdg::BaseDirectories;
@@ -37,6 +39,37 @@ use xdg::BaseDirectories;
 type RenderedImage = Img<Vec<RGBA<u8>>>;
 const SAVE_AS_LAST_DIR_FILE: &str = "save_as_last_dir";
 const SAVE_AS_LAST_DIR_MAX_BYTES: u64 = 10_000;
+
+/// The tools a pin can draw with. A pin is the image at its own size, so it
+/// has nothing to crop.
+fn pin_offers_tool(tool: Tools) -> bool {
+    tool != Tools::Crop
+}
+
+/// Whether this window offers `tool`, see [`pin_offers_tool`].
+pub fn offers_tool(tool: Tools) -> bool {
+    !APP_CONFIG.read().pin() || pin_offers_tool(tool)
+}
+
+/// The tool a window starts with, see [`offers_tool`].
+pub fn initial_tool() -> Tools {
+    let config = APP_CONFIG.read();
+    start_tool(config.pin(), config.initial_tool())
+}
+
+/// [`initial_tool`] with the mode and the configured tool already read.
+fn start_tool(pin: bool, configured: Tools) -> Tools {
+    if pin && !pin_offers_tool(configured) {
+        Tools::Pointer
+    } else {
+        configured
+    }
+}
+
+/// Committed annotations distinguish geometric sizes from effect percentages.
+fn drawable_size_is_length(drawable: &dyn Drawable) -> bool {
+    drawable.style_size_is_length()
+}
 
 #[derive(Debug, Clone)]
 pub enum SketchBoardInput {
@@ -83,6 +116,9 @@ pub enum SketchBoardOutput {
     DimensionsUpdate(Vec2D),
     LineDimensionsUpdate(Vec2D),
     ToolEditingChanged(bool),
+    /// a pin: the pointer is over the bare background, so a drag there moves
+    /// the window instead of drawing or selecting
+    PinBackground(bool),
 }
 
 #[derive(Debug, Clone)]
@@ -256,7 +292,8 @@ impl InputEvent {
                     }
                 }
                 MouseEventType::EndDrag | MouseEventType::UpdateDrag => {
-                    if me.button == MouseButton::Middle {
+                    // a pin's window is the image, so its canvas cannot pan
+                    if me.button == MouseButton::Middle && !APP_CONFIG.read().pin() {
                         renderer.set_drag_offset(me.screen_pos);
                         renderer.set_is_drag(true);
 
@@ -270,6 +307,10 @@ impl InputEvent {
                 }
 
                 MouseEventType::Scroll => {
+                    // zoom and pan would desync a pin's canvas from its window
+                    if APP_CONFIG.read().pin() {
+                        return None;
+                    }
                     if me.modifier.contains(ModifierType::CONTROL_MASK) {
                         let mut factor = APP_CONFIG.read().zoom_factor();
                         if me.is_touchpad {
@@ -361,6 +402,9 @@ pub struct SketchBoard {
     last_saved_filepath: RefCell<Option<String>>,
     // last pointer position in canvas coordinates, used to paste at the cursor
     last_pointer_pos: Option<Vec2D>,
+    // a pin: the pointer is over the bare background, told to the shell when
+    // it changes
+    pin_background: bool,
 }
 
 /// The own fields of a tool, the others are taken from the shared style.
@@ -419,6 +463,53 @@ impl SketchBoard {
         }
     }
 
+    /// How much the view is scaled: image pixels covered by one canvas pixel.
+    /// Sizes of the toolbar are screen units, so a pin converts them with this
+    /// factor to keep them at their size on screen, whatever size its window
+    /// has.
+    fn image_pixels_per_canvas_pixel(&self) -> f32 {
+        let factor = self
+            .renderer
+            .rel_canvas_to_image_coordinates(Vec2D::new(1.0, 0.0))
+            .x;
+        if factor.is_finite() && factor > 0.0 {
+            factor
+        } else {
+            1.0
+        }
+    }
+
+    /// The style to draw with. A pin converts sizes that are lengths on screen
+    /// into image units; the editor draws in image units as before. `length`
+    /// tells whether the size of the style is such a length, see
+    /// [`size_is_length`] and [`drawable_size_is_length`].
+    fn canvas_style(&self, style: Style, length: bool) -> Style {
+        if !length || !APP_CONFIG.read().pin() {
+            return style;
+        }
+        style.for_view_scale(self.image_pixels_per_canvas_pixel())
+    }
+
+    /// The inverse of [`Self::canvas_style`], for showing a style in the
+    /// toolbar.
+    fn toolbar_style(&self, style: Style, length: bool) -> Style {
+        if !length || !APP_CONFIG.read().pin() {
+            return style;
+        }
+        style.for_view_scale(self.image_pixels_per_canvas_pixel().recip())
+    }
+
+    /// Hands the active tool the style again, in the units of the current
+    /// view: a press can create a drawable, whose size a pin fixes then, and
+    /// the window may have been resized since the style was last converted.
+    fn refresh_active_tool_style(&mut self) {
+        let tool = self.active_tool_type();
+        let style = self.canvas_style(self.style, size_is_length(tool));
+        self.active_tool
+            .borrow_mut()
+            .handle_event(ToolEvent::StyleChanged(style));
+    }
+
     /// The style of the drawable selected with the pointer, if it has one.
     fn selection_style(&self) -> Option<Style> {
         if !self.styling_selection() {
@@ -426,7 +517,10 @@ impl SketchBoard {
         }
         let index = self.pointer_tool.borrow().selected_index()?;
         let drawable = self.renderer.get_drawable_clone(index)?;
-        drawable.get_style().copied()
+        drawable
+            .get_style()
+            .copied()
+            .map(|style| self.toolbar_style(style, drawable_size_is_length(drawable.as_ref())))
     }
 
     /// Tells the style toolbar what its changes apply to, if that changed; a
@@ -459,9 +553,11 @@ impl SketchBoard {
         drawable: &dyn crate::tools::Drawable,
         sender: &ComponentSender<Self>,
     ) {
-        let Some(style) = drawable.get_style() else {
+        let Some(style) = drawable.get_style().copied() else {
             return;
         };
+        // the toolbar works in screen units, the drawable in image units
+        let style = self.toolbar_style(style, drawable_size_is_length(drawable));
 
         let old_style = self.style;
 
@@ -490,7 +586,7 @@ impl SketchBoard {
                 .output_sender()
                 .emit(SketchBoardOutput::SetRoundCaps(style.round_caps));
         }
-        self.style = *style;
+        self.style = style;
     }
 
     fn emit_style_to_toolbar(&self, sender: &ComponentSender<Self>) {
@@ -509,14 +605,19 @@ impl SketchBoard {
                 && let Some(mut drawable) = self.renderer.get_drawable_clone(index)
                 && drawable.get_style().is_some()
             {
-                drawable.set_style(self.style);
+                // the toolbar works in screen units, the drawable in image units
+                drawable.set_style(
+                    self.canvas_style(self.style, drawable_size_is_length(drawable.as_ref())),
+                );
                 self.renderer.replace_drawable(index, drawable);
                 self.update_pointer_tool_selection(index, true);
             }
         }
+        let tool = self.active_tool_type();
+        let style = self.canvas_style(self.style, size_is_length(tool));
         self.active_tool
             .borrow_mut()
-            .handle_event(ToolEvent::StyleChanged(self.style));
+            .handle_event(ToolEvent::StyleChanged(style));
         ToolUpdateResult::Redraw
     }
 
@@ -1072,6 +1173,10 @@ impl SketchBoard {
     }
 
     fn handle_scale(&mut self, scale: u16) -> ToolUpdateResult {
+        // a pin keeps the canvas at the size of its window
+        if APP_CONFIG.read().pin() {
+            return ToolUpdateResult::Unmodified;
+        }
         let scale = ((scale as f32 / 100.0) * 100.0).round() / 100.0;
         self.renderer.reset_size(scale);
         self.renderer.request_render(&[]);
@@ -1360,6 +1465,12 @@ impl SketchBoard {
                 ToolUpdateResult::Unmodified
             }
             ToolbarEvent::ToolSelected(tool) => {
+                // a pin offers no crop tool, so neither a shortcut nor a stale
+                // toolbar may select it, see `offers_tool`
+                if !offers_tool(tool) {
+                    return ToolUpdateResult::Unmodified;
+                }
+
                 // with a crop the output is smaller than the image
                 self.emit_shape_dimensions(&sender, self.current_output_dimensions());
 
@@ -1424,9 +1535,16 @@ impl SketchBoard {
                     .unwrap_or_else(|| self.effective_style(target_tool));
                 self.emit_style_to_toolbar(&sender);
                 self.emit_style_scope(&sender);
+                let style = self.canvas_style(self.style, size_is_length(target_tool));
                 self.active_tool
                     .borrow_mut()
-                    .handle_event(ToolEvent::StyleChanged(self.style));
+                    .handle_event(ToolEvent::StyleChanged(style));
+
+                // a stale background hover would let a drag of the pin move
+                // its window while the tool draws
+                if target_tool != Tools::Pointer {
+                    self.set_pin_background(false, &sender);
+                }
 
                 sender
                     .output_sender()
@@ -1605,6 +1723,10 @@ impl SketchBoard {
     ) -> ToolUpdateResult {
         match command {
             ShortcutCommand::SelectTool(tool) => {
+                // a pin offers no crop tool, see `offers_tool`
+                if !offers_tool(tool) {
+                    return ToolUpdateResult::Unmodified;
+                }
                 sender.input(SketchBoardInput::ToolbarEvent(ToolbarEvent::ToolSelected(
                     tool,
                 )));
@@ -1672,6 +1794,10 @@ impl SketchBoard {
             | ShortcutCommand::PanRight
             | ShortcutCommand::PanUp
             | ShortcutCommand::PanDown => {
+                // a pin's window is the image, so its canvas cannot pan
+                if APP_CONFIG.read().pin() {
+                    return ToolUpdateResult::Unmodified;
+                }
                 let pan_step_size = APP_CONFIG.read().pan_step_size();
                 let (x, y) = match command {
                     ShortcutCommand::PanLeft => (-pan_step_size, 0.),
@@ -1686,6 +1812,10 @@ impl SketchBoard {
                 ToolUpdateResult::Unmodified
             }
             ShortcutCommand::Zoom(step_count) => {
+                // a pin keeps the canvas at the size of its window
+                if APP_CONFIG.read().pin() {
+                    return ToolUpdateResult::Unmodified;
+                }
                 if step_count != 0 {
                     let zoom_factor = APP_CONFIG.read().zoom_factor();
                     let scale = if step_count > 0 {
@@ -1762,6 +1892,28 @@ impl SketchBoard {
             .and_then(|index| self.renderer.get_drawable_anchors(index))
             .map(|(tl, br)| crop_rect_in_bounds((tl, br - tl), self.image_bounds).1)
             .unwrap_or(self.image_bounds.1)
+    }
+
+    /// Whether the pointer is over the bare background: with the pointer tool
+    /// active, and neither a drawable nor a selection handle under it. A pin
+    /// lets a drag there move its window instead.
+    fn pointer_on_background(&self, pos: Vec2D) -> bool {
+        self.active_tool_type() == Tools::Pointer
+            && self.renderer.hit_test(pos).is_empty()
+            && self.pointer_tool.borrow().hit_test_handles(pos).is_none()
+    }
+
+    /// Tells a pin whether the pointer is over the bare background. Only a
+    /// change is reported, so the shell does not hear of every motion.
+    fn set_pin_background(&mut self, background: bool, sender: &ComponentSender<Self>) {
+        let background = background && APP_CONFIG.read().pin();
+        if self.pin_background == background {
+            return;
+        }
+        self.pin_background = background;
+        sender
+            .output_sender()
+            .emit(SketchBoardOutput::PinBackground(background));
     }
 
     fn update_mouse_cursor(&self, pos: Vec2D) {
@@ -1961,6 +2113,27 @@ impl Component for SketchBoard {
                     // changes pos to local coords
                     ie.handle_event_mouse_input(&self.renderer);
 
+                    if let InputEvent::Mouse(me) = &ie
+                        && matches!(me.type_, MouseEventType::Click | MouseEventType::BeginDrag)
+                    {
+                        // a press can create a drawable, whose size a pin fixes
+                        // then: convert the style for the current window size.
+                        // Not while a tool edits, the text of a running edit
+                        // keeps the font it started with.
+                        if !self.active_tool.borrow().active() {
+                            self.refresh_active_tool_style();
+                        }
+                        // a drag on the background of a pin moves its window
+                        let background = self.pointer_on_background(me.pos);
+                        self.set_pin_background(background, &sender);
+                    }
+                    if let InputEvent::Mouse(me) = &ie
+                        && me.type_ == MouseEventType::PointerPos
+                    {
+                        let background = self.pointer_on_background(me.pos);
+                        self.set_pin_background(background, &sender);
+                    }
+
                     let skip_default_mouse_handling = if let InputEvent::Mouse(me) = &ie {
                         // Alt+Scroll changes the layer of the selection instead of panning
                         me.type_ == MouseEventType::Scroll
@@ -2038,7 +2211,12 @@ impl Component for SketchBoard {
                 ToolUpdateResult::Unmodified
             }
             SketchBoardInput::PinchScale(scale) => {
-                if scale.is_finite() && scale > 0.0 && self.pinch_last_scale > 0.0 {
+                // a pin's window is the image: its pinch resizes the window
+                if !APP_CONFIG.read().pin()
+                    && scale.is_finite()
+                    && scale > 0.0
+                    && self.pinch_last_scale > 0.0
+                {
                     let factor = scale / self.pinch_last_scale;
                     if factor.is_finite() && factor > 0.0 {
                         self.renderer.set_pointer_offset_center();
@@ -2094,6 +2272,7 @@ impl Component for SketchBoard {
             }
             SketchBoardInput::PointerLeft => {
                 self.last_pointer_pos = None;
+                self.set_pin_background(false, &sender);
                 ToolUpdateResult::Unmodified
             }
             SketchBoardInput::RenderResult(img, action) => {
@@ -2117,7 +2296,13 @@ impl Component for SketchBoard {
                 ToolUpdateResult::Unmodified
             }
             SketchBoardInput::ScaleFactorChanged => {
-                self.renderer.resize(0, 0);
+                // a pin is always fitted to its window, without a zoom or a pan
+                // offset left over from before; reset_size also resizes
+                if APP_CONFIG.read().pin() {
+                    self.renderer.reset_size(0.0);
+                } else {
+                    self.renderer.resize(0, 0);
+                }
                 ToolUpdateResult::Redraw
             }
             SketchBoardInput::ShapeDimensionsUpdate(size) => {
@@ -2253,12 +2438,14 @@ impl Component for SketchBoard {
             Vec2D::new(image.width() as f32, image.height() as f32),
         );
 
+        // a pin starts with a tool it offers, see `offers_tool`
+        let initial_tool = start_tool(config.pin(), config.initial_tool());
+
         let im_context = gtk::IMMulticontext::new();
 
         let text_tool = tools.get_text_tool();
 
-        let initial_ime_enabled =
-            config.initial_tool() == Tools::Text && text_tool.borrow().input_enabled();
+        let initial_ime_enabled = initial_tool == Tools::Text && text_tool.borrow().input_enabled();
 
         let pointer_tool = tools.get_pointer_tool();
 
@@ -2269,9 +2456,9 @@ impl Component for SketchBoard {
             image_bounds,
             ime_enabled: Rc::new(Cell::new(initial_ime_enabled)),
             shortcut_registry: ShortcutRegistry::from_config(),
-            active_tool: tools.get(&config.initial_tool()),
+            active_tool: tools.get(&initial_tool),
             tool_edit_mode: false,
-            style: config.style_for(config.initial_tool()),
+            style: config.style_for(initial_tool),
             shared_style: config.style(),
             style_scope: None,
             tool_styles: HashMap::new(),
@@ -2285,9 +2472,12 @@ impl Component for SketchBoard {
             im_context,
             last_saved_filepath: RefCell::new(None),
             last_pointer_pos: None,
+            pin_background: false,
         };
 
-        // the other tools get their style when switching to them
+        // the other tools get their style when switching to them. The style is
+        // in toolbar units here; a pin converts it before a press creates a
+        // drawable, as its view scale is only known once the window has a size.
         model
             .active_tool
             .borrow_mut()

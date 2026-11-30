@@ -94,6 +94,10 @@ pub struct HighlightTool {
 }
 
 impl Drawable for BlockHighlight {
+    fn style_size_is_length(&self) -> bool {
+        false
+    }
+
     fn get_rendering_mode(&self) -> super::RenderingMode {
         if self.mode == Highlighters::Spotlight {
             RenderingMode::SpotlightHighlight

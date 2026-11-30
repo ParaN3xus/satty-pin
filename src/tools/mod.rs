@@ -232,6 +232,11 @@ pub struct SpotlightData {
 }
 
 pub trait Drawable: DrawableClone + Debug + AsAny {
+    /// Whether the style size is a geometric length rather than a percentage.
+    fn style_size_is_length(&self) -> bool {
+        matches!(self.get_rendering_mode(), RenderingMode::Default)
+    }
+
     fn draw_baselayer(
         &self,
         canvas: &mut Canvas<OpenGl>,

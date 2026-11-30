@@ -221,6 +221,8 @@ impl SimpleComponent for ToolsToolbar {
             gtk::Button {
                 set_focusable: false,
                 set_hexpand: false,
+                // a pin's window is the image, so its view scale cannot change
+                set_visible: !APP_CONFIG.read().pin(),
                 set_icon_name: "resize-large-regular",
                 connect_clicked[sender] => move |_| {sender.output_sender().emit(ToolbarEvent::ScaleOriginal);},
             },
@@ -228,6 +230,8 @@ impl SimpleComponent for ToolsToolbar {
             gtk::Button {
                 set_focusable: false,
                 set_hexpand: false,
+                // see the scale button above
+                set_visible: !APP_CONFIG.read().pin(),
                 set_icon_name: "page-fit-regular",
                 connect_clicked[sender] => move |_| {sender.output_sender().emit(ToolbarEvent::ScaleFitToWindow);},
             },
@@ -310,9 +314,9 @@ impl SimpleComponent for ToolsToolbar {
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
         let sender_tmp: ComponentSender<ToolsToolbar> = sender.clone();
-        let tool_action: RelmAction<ToolsAction> = RelmAction::new_stateful_with_target_value(
-            &APP_CONFIG.read().initial_tool(),
-            move |_, state, value| {
+        let initial_tool = crate::sketch_board::initial_tool();
+        let tool_action: RelmAction<ToolsAction> =
+            RelmAction::new_stateful_with_target_value(&initial_tool, move |_, state, value| {
                 *state = value;
                 // notify parent of change
                 sender_tmp
@@ -322,12 +326,11 @@ impl SimpleComponent for ToolsToolbar {
                 sender_tmp
                     .input_sender()
                     .emit(ToolsToolbarInput::SwitchSelectedTool(*state))
-            },
-        );
+            });
 
         let shortcut_registry = ShortcutRegistry::from_config();
 
-        let tools = [
+        let mut tools = vec![
             vec![GroupableTool {
                 tool: Tools::Pointer,
                 icon_name: "cursor-regular".into(),
@@ -460,8 +463,14 @@ impl SimpleComponent for ToolsToolbar {
             }],
         ];
 
+        // a pin offers no crop tool, as it is the image at its own size
+        tools.retain(|group| {
+            group
+                .iter()
+                .all(|t| crate::sketch_board::offers_tool(t.tool))
+        });
+
         // Set initial active button correctly
-        let initial_tool = APP_CONFIG.read().initial_tool();
         let mut tool_buttons = FactoryVecDeque::<ToolGroupButton>::builder()
             .launch(relm4::gtk::Box::default())
             .detach();
@@ -782,6 +791,8 @@ impl Component for StyleToolbar {
                 set_hexpand: false,
                 set_margin_start: 0,
                 set_width_chars: 9,
+                // a pin shows the image it is, so its output size is no news
+                set_visible: !APP_CONFIG.read().pin(),
 
                 #[watch]
                 set_text: &model.output_dimensions,
@@ -792,12 +803,14 @@ impl Component for StyleToolbar {
                 set_hexpand: false,
                 set_margin_start: 0,
                 set_width_chars: 4,
+                // see the dimensions label above
+                set_visible: !APP_CONFIG.read().pin(),
 
                 #[watch]
                 set_text: &model.aspect_ratio,
                 set_tooltip: "Aspect Ratio",
             },
-            gtk::Separator {},
+            gtk::Separator { set_visible: !APP_CONFIG.read().pin() },
             #[name(fill_button)]
             gtk::Button {
                 set_focusable: false,
@@ -815,7 +828,7 @@ impl Component for StyleToolbar {
                     sender.output_sender().emit(ToolbarEvent::ToggleFill);
                 },
             },
-            gtk::Separator {},
+            gtk::Separator { set_visible: !APP_CONFIG.read().pin() },
             #[name(round_caps_button)]
             gtk::Button {
                 set_focusable: false,
@@ -1003,10 +1016,13 @@ impl Component for StyleToolbar {
             },
         );
 
-        let (initial_tool, initial_style, initial_own) = {
+        let initial_tool = crate::sketch_board::initial_tool();
+        let (initial_style, initial_own) = {
             let config = APP_CONFIG.read();
-            let tool = config.initial_tool();
-            (tool, config.style_for(tool), config.own_style_fields(tool))
+            (
+                config.style_for(initial_tool),
+                config.own_style_fields(initial_tool),
+            )
         };
 
         let custom_color = APP_CONFIG

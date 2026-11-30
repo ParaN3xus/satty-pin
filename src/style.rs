@@ -359,6 +359,19 @@ impl Style {
             .find(|&p| self.preset(p) == self.size)
     }
 
+    /// This style with its size converted by `factor`, for drawing at a view
+    /// scale where one unit of the toolbar covers `factor` image pixels. The
+    /// presets stay in toolbar units. `factor` of 1 leaves the style as is.
+    pub fn for_view_scale(self, factor: f32) -> Style {
+        if !factor.is_finite() || factor <= 0.0 {
+            return self;
+        }
+        Style {
+            size: Size::new(self.size.value() * factor),
+            ..self
+        }
+    }
+
     pub fn line_width(&self) -> f32 {
         self.size.at_least(0.5)
     }
@@ -371,6 +384,25 @@ impl Style {
     pub fn size_as_alpha(&self, min_percent: f32) -> f32 {
         self.size.at_least(min_percent).min(100.0) / 100.0
     }
+}
+
+/// Tools whose size is a length on screen, a line width or a font size, so
+/// that it can be converted for the view scale. The size of the other tools
+/// is an opacity in percent, a block size or a pixel count, which has no
+/// length to keep on screen.
+pub fn size_is_length(tool: Tools) -> bool {
+    matches!(
+        tool,
+        Tools::Pen
+            | Tools::Brush
+            | Tools::Highlighter
+            | Tools::Line
+            | Tools::Arrow
+            | Tools::Rectangle
+            | Tools::Ellipse
+            | Tools::Text
+            | Tools::Marker
+    )
 }
 
 #[cfg(test)]
@@ -404,5 +436,79 @@ mod tests {
 
         own.set(StyleField::Size, false);
         assert!(!own.contains(StyleField::Size));
+    }
+
+    #[test]
+    fn for_view_scale_converts_the_size_of_lengths() {
+        // two image pixels per toolbar unit, as in a pin at half its size
+        let style = style(Color::red(), 5.0);
+        let scaled = style.for_view_scale(2.0);
+        assert_eq!(scaled.size, Size::new(10.0));
+        // everything else is untouched, and so are the presets of the toolbar
+        assert_eq!(scaled.color, style.color);
+        assert_eq!(scaled.opacity, style.opacity);
+        assert_eq!(scaled.presets, style.presets);
+    }
+
+    #[test]
+    fn strokes_keep_screen_width_but_record_different_image_widths() {
+        let toolbar = style(Color::red(), 5.0);
+        let first = toolbar.for_view_scale(1.0);
+        let second = toolbar.for_view_scale(2.0);
+        assert_eq!(first.size.value(), 5.0);
+        assert_eq!(second.size.value(), 10.0);
+        assert_eq!(first.size.value() * 1.0, second.size.value() * 0.5);
+        assert_eq!(toolbar.size.value(), 5.0);
+    }
+
+    #[test]
+    fn for_view_scale_round_trips() {
+        let style = style(Color::blue(), 54.0);
+        let scaled = style.for_view_scale(0.5);
+        assert_eq!(scaled.size, Size::new(27.0));
+        assert_eq!(scaled.for_view_scale(2.0).size, style.size);
+    }
+
+    #[test]
+    fn for_view_scale_keeps_the_size_for_an_unusable_factor() {
+        for factor in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                style(Color::green(), 5.0).for_view_scale(factor).size,
+                Size::new(5.0)
+            );
+        }
+    }
+
+    #[test]
+    fn size_is_length_holds_for_line_widths_and_font_sizes_only() {
+        for tool in [
+            Tools::Pen,
+            Tools::Brush,
+            Tools::Highlighter,
+            Tools::Line,
+            Tools::Arrow,
+            Tools::Rectangle,
+            Tools::Ellipse,
+            Tools::Text,
+            Tools::Marker,
+        ] {
+            assert!(size_is_length(tool), "{tool} has a length");
+        }
+        // opacities in percent, block sizes and pixel counts are no lengths
+        for tool in [
+            Tools::Pixelate,
+            Tools::FringePixelate,
+            Tools::Blur,
+            Tools::Lensblur,
+            Tools::BlockHighlighter,
+            Tools::HighlightSpotlight,
+            Tools::Blackout,
+            Tools::Fringe,
+            Tools::Image,
+            Tools::Crop,
+            Tools::Pointer,
+        ] {
+            assert!(!size_is_length(tool), "{tool} has no length");
+        }
     }
 }
