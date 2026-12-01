@@ -49,6 +49,8 @@ pub enum AppInput {
     PinAction(ToolbarEvent),
     PinBackground(bool),
     PinPointer(f64, f64),
+    /// a pin: close the window, asked for by the sketch board
+    PinClose,
     SetToolbarsDisplay(bool),
     ToggleToolbarsDisplay,
     ToolSwitchShortcut(Tools),
@@ -278,6 +280,10 @@ impl Component for App {
                     pin.set_background(background);
                 }
             }
+            AppInput::PinClose => {
+                // the pin's close handler tears the shell down with it
+                root.close();
+            }
             AppInput::PinAction(action) => {
                 self.sketch_board
                     .sender()
@@ -435,6 +441,7 @@ impl Component for App {
                     SketchBoardOutput::PinBackground(background) => {
                         AppInput::PinBackground(background)
                     }
+                    SketchBoardOutput::PinClose => AppInput::PinClose,
                     SketchBoardOutput::ToggleToolbarsDisplay => AppInput::ToggleToolbarsDisplay,
                     SketchBoardOutput::ToolSwitchShortcut(tool) => {
                         AppInput::ToolSwitchShortcut(tool)

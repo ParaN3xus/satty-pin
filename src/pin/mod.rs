@@ -15,7 +15,8 @@
 //! * editing - the input layer is hidden so the editor receives pointer and
 //!   keyboard input, and the toolbar window is shown. Escape or Space leaves
 //!   the mode, but never while a tool edits text, whose keyboard input must
-//!   stay untouched.
+//!   stay untouched. A double click on the bare background with the pointer
+//!   tool closes the pin, like it does in view mode.
 //!
 //! The layout follows niri's event stream: a thread reads the stream off the
 //! compositor socket and only marks the layout dirty, the placement itself runs

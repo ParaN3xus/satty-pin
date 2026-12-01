@@ -119,6 +119,9 @@ pub enum SketchBoardOutput {
     /// a pin: the pointer is over the bare background, so a drag there moves
     /// the window instead of drawing or selecting
     PinBackground(bool),
+    /// a pin: close the window, asked for by a double click on the bare
+    /// background with the pointer tool while editing
+    PinClose,
 }
 
 #[derive(Debug, Clone)]
@@ -1426,7 +1429,17 @@ impl SketchBoard {
         pos: Vec2D,
         sender: &ComponentSender<Self>,
     ) -> Option<ToolUpdateResult> {
-        let idx = self.renderer.hit_test(pos).first().copied()?;
+        let Some(idx) = self.renderer.hit_test(pos).first().copied() else {
+            // A pin closes on a double click on the bare background, in editing
+            // mode as in view mode. Neither a drawable nor a selection handle
+            // may be under the pointer, so no shape is lost that the user
+            // meant to reach.
+            if APP_CONFIG.read().pin() && self.pointer_tool.borrow().hit_test_handles(pos).is_none()
+            {
+                sender.output_sender().emit(SketchBoardOutput::PinClose);
+            }
+            return None;
+        };
         let drawable = self.renderer.get_drawable_clone(idx)?;
         let text = drawable
             .as_any()
